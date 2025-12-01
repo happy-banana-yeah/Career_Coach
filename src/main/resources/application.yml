@@ -1,0 +1,25 @@
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/career_coach?useSSL=false&serverTimezone=UTC
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:password}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  type-aliases-package: org.example.careercoach.model
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+server:
+  port: 8080
+
+calcom:
+  base-url: https://cal.com/career-coach/30min
+  webhook-url: ${WEBHOOK_URL:http://localhost:8080/api/webhook/cal}
+
+logging:
+  level:
+    org.example.careercoach: INFO
+    org.apache.ibatis: ERROR
