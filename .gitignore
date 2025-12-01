@@ -40,3 +40,18 @@ bin/
 
 ### Mac OS ###
 .DS_Store
+
+### Java ###
+*.class
+*.jar
+*.war
+*.ear
+*.log
+
+### Application ###
+*.env*
+*.tmp
+*.swp
+
+### IDE ###
+.idea/

@@ -1,0 +1,538 @@
+openapi: 3.0.3
+info:
+  title: Career Coach 预约系统 API
+  description: |
+    Career Coach预约系统提供预约管理功能,包括:
+    - 获取Cal.com预约链接
+    - 查询用户的预约列表
+    - 取消预约
+    - 接收Cal.com Webhook回调
+    
+    **设计原则**:
+    - 无需鉴权机制(通过参数传递userId)
+    - 统一响应格式(Result包装类)
+    - 标准HTTP状态码(200/400/500)
+  version: 1.0.0
+  contact:
+    name: Career Coach Team
+    email: support@careercoach.com
+
+servers:
+  - url: http://localhost:8080
+    description: 本地开发环境
+  - url: https://your-domain.com
+    description: 生产环境(通过ngrok暴露)
+
+tags:
+  - name: Booking
+    description: 预约管理相关API
+  - name: Webhook
+    description: Cal.com Webhook回调接口
+
+paths:
+  /api/booking-url:
+    post:
+      tags:
+        - Booking
+      summary: 获取预约链接
+      description: |
+        为指定用户生成Cal.com预约链接,用户点击链接可跳转到Cal.com平台选择时间并完成预约。
+        链接中会包含用户ID参数,Cal.com回调时可识别用户。
+      operationId: getBookingUrl
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingUrlRequest'
+            examples:
+              validRequest:
+                summary: 有效请求
+                value:
+                  userId: "user_12345"
+      responses:
+        '200':
+          description: 成功返回预约链接
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Result'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/BookingUrlResponse'
+              examples:
+                success:
+                  summary: 成功响应
+                  value:
+                    success: true
+                    message: "预约链接生成成功"
+                    data:
+                      bookingUrl: "https://cal.com/career-coach/30min?metadata[userId]=user_12345&webhookUrl=http%3A%2F%2Flocalhost%3A8080%2Fapi%2Fwebhook%2Fcal"
+        '400':
+          description: 请求参数错误(userId为空)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+              examples:
+                missingUserId:
+                  summary: 缺少userId
+                  value:
+                    success: false
+                    message: "用户ID不能为空"
+                    data: null
+
+  /api/bookings:
+    get:
+      tags:
+        - Booking
+      summary: 查询我的预约列表
+      description: |
+        根据用户ID查询该用户的所有预约记录,按预约开始时间倒序排列(最新预约在前)。
+        包含所有状态的预约:待确认、已确认、已取消、已结束、未出席。
+      operationId: getBookings
+      parameters:
+        - name: userId
+          in: query
+          description: 用户ID(必填)
+          required: true
+          schema:
+            type: string
+            example: "user_12345"
+      responses:
+        '200':
+          description: 成功返回预约列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Result'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/BookingResponse'
+              examples:
+                withBookings:
+                  summary: 有预约记录
+                  value:
+                    success: true
+                    message: "查询成功"
+                    data:
+                      - id: 1001
+                        calBookingId: "cal_abc123xyz"
+                        userId: "user_12345"
+                        userName: "张三"
+                        userEmail: "zhangsan@example.com"
+                        coachName: "李四"
+                        coachEmail: "lisi@coach.com"
+                        startTime: "2025-12-05T14:00:00"
+                        endTime: "2025-12-05T15:00:00"
+                        status: "BOOKING_CREATED"
+                        createdAt: "2025-12-01T10:00:00"
+                        updatedAt: "2025-12-01T10:00:00"
+                emptyList:
+                  summary: 无预约记录
+                  value:
+                    success: true
+                    message: "查询成功"
+                    data: []
+        '400':
+          description: 请求参数错误(userId为空)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+              examples:
+                missingUserId:
+                  summary: 缺少userId
+                  value:
+                    success: false
+                    message: "用户ID不能为空"
+                    data: null
+
+  /api/bookings/cancel:
+    post:
+      tags:
+        - Booking
+      summary: 取消预约
+      description: |
+        为指定预约生成Cal.com取消链接,用户点击链接可在Cal.com平台确认取消。
+        系统会验证预约状态,只有"已确认"状态的预约才能取消。
+        取消成功后,Cal.com会发送BOOKING_CANCELLED Webhook,系统会更新预约状态。
+      operationId: cancelBooking
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelBookingRequest'
+            examples:
+              validRequest:
+                summary: 有效请求
+                value:
+                  bookingId: 1001
+      responses:
+        '200':
+          description: 成功返回取消链接
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Result'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/CancelBookingResponse'
+              examples:
+                success:
+                  summary: 成功响应
+                  value:
+                    success: true
+                    message: "取消链接生成成功"
+                    data:
+                      cancelUrl: "https://cal.com/booking/cal_abc123xyz/cancel"
+        '400':
+          description: 请求参数错误或预约状态不允许取消
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+              examples:
+                bookingNotFound:
+                  summary: 预约不存在
+                  value:
+                    success: false
+                    message: "预约不存在"
+                    data: null
+                invalidStatus:
+                  summary: 预约状态不允许取消
+                  value:
+                    success: false
+                    message: "预约状态不允许取消,当前状态:BOOKING_CANCELLED"
+                    data: null
+
+  /api/webhook/cal:
+    post:
+      tags:
+        - Webhook
+      summary: 接收Cal.com Webhook回调
+      description: |
+        接收Cal.com发送的预约事件通知,支持以下事件类型:
+        - BOOKING_CREATED: 预约创建(支付成功)
+        - BOOKING_CANCELLED: 预约取消
+        - MEETING_ENDED: 课程结束
+        - BOOKING_NO_SHOW: 未出席
+        
+        **幂等性**: 通过Cal.com预约ID(uid)实现幂等,重复事件不会创建重复记录。
+        **重试策略**: 验证失败返回400,Cal.com不重试;服务器错误返回500,Cal.com自动重试。
+      operationId: handleWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookPayload'
+            examples:
+              bookingCreated:
+                summary: 预约创建事件
+                value:
+                  triggerEvent: "BOOKING_CREATED"
+                  createdAt: "2025-12-01T10:00:00.000Z"
+                  payload:
+                    uid: "cal_abc123xyz"
+                    title: "Career Coaching Session"
+                    startTime: "2025-12-05T14:00:00.000Z"
+                    endTime: "2025-12-05T15:00:00.000Z"
+                    attendees:
+                      - name: "张三"
+                        email: "zhangsan@example.com"
+                        timeZone: "Asia/Shanghai"
+                    organizer:
+                      name: "李四"
+                      email: "lisi@coach.com"
+                      timeZone: "Asia/Shanghai"
+                    metadata:
+                      userId: "user_12345"
+              bookingCancelled:
+                summary: 预约取消事件
+                value:
+                  triggerEvent: "BOOKING_CANCELLED"
+                  createdAt: "2025-12-02T10:00:00.000Z"
+                  payload:
+                    uid: "cal_abc123xyz"
+      responses:
+        '200':
+          description: Webhook处理成功(包括重复事件)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+              examples:
+                created:
+                  summary: 预约创建成功
+                  value:
+                    success: true
+                    message: "预约创建成功"
+                    data: null
+                duplicate:
+                  summary: 重复事件(幂等性)
+                  value:
+                    success: true
+                    message: "预约已存在,跳过处理"
+                    data: null
+        '400':
+          description: Webhook数据格式错误或缺少必填字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+              examples:
+                missingField:
+                  summary: 缺少必填字段
+                  value:
+                    success: false
+                    message: "缺少必填字段: payload.uid"
+                    data: null
+                invalidJson:
+                  summary: JSON格式错误
+                  value:
+                    success: false
+                    message: "JSON解析失败"
+                    data: null
+        '500':
+          description: 服务器内部错误(数据库异常等)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+              examples:
+                dbError:
+                  summary: 数据库错误
+                  value:
+                    success: false
+                    message: "Internal server error"
+                    data: null
+
+components:
+  schemas:
+    Result:
+      type: object
+      description: 统一响应包装类
+      required:
+        - success
+        - message
+      properties:
+        success:
+          type: boolean
+          description: 请求是否成功
+          example: true
+        message:
+          type: string
+          description: 响应消息
+          example: "操作成功"
+        data:
+          type: object
+          description: 响应数据(可为null)
+          nullable: true
+
+    BookingUrlRequest:
+      type: object
+      description: 获取预约链接请求
+      required:
+        - userId
+      properties:
+        userId:
+          type: string
+          description: 用户ID
+          minLength: 1
+          maxLength: 100
+          example: "user_12345"
+
+    BookingUrlResponse:
+      type: object
+      description: 预约链接响应
+      properties:
+        bookingUrl:
+          type: string
+          format: uri
+          description: Cal.com预约链接
+          example: "https://cal.com/career-coach/30min?metadata[userId]=user_12345"
+
+    CancelBookingRequest:
+      type: object
+      description: 取消预约请求
+      required:
+        - bookingId
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+          description: 预约ID
+          example: 1001
+
+    CancelBookingResponse:
+      type: object
+      description: 取消预约响应
+      properties:
+        cancelUrl:
+          type: string
+          format: uri
+          description: Cal.com取消预约链接
+          example: "https://cal.com/booking/cal_abc123xyz/cancel"
+
+    BookingResponse:
+      type: object
+      description: 预约记录响应
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: 预约ID
+          example: 1001
+        calBookingId:
+          type: string
+          description: Cal.com预约唯一ID
+          example: "cal_abc123xyz"
+        userId:
+          type: string
+          description: 用户ID
+          example: "user_12345"
+        userName:
+          type: string
+          description: 用户姓名
+          example: "张三"
+        userEmail:
+          type: string
+          format: email
+          description: 用户邮箱
+          example: "zhangsan@example.com"
+        coachName:
+          type: string
+          description: 导师姓名
+          example: "李四"
+        coachEmail:
+          type: string
+          format: email
+          description: 导师邮箱
+          example: "lisi@coach.com"
+        startTime:
+          type: string
+          format: date-time
+          description: 预约开始时间(ISO 8601格式)
+          example: "2025-12-05T14:00:00"
+        endTime:
+          type: string
+          format: date-time
+          description: 预约结束时间(ISO 8601格式)
+          example: "2025-12-05T15:00:00"
+        status:
+          type: string
+          description: 预约状态
+          enum:
+            - PENDING
+            - BOOKING_CREATED
+            - BOOKING_CANCELLED
+            - MEETING_ENDED
+            - NO_SHOW
+          example: "BOOKING_CREATED"
+        createdAt:
+          type: string
+          format: date-time
+          description: 记录创建时间
+          example: "2025-12-01T10:00:00"
+        updatedAt:
+          type: string
+          format: date-time
+          description: 记录更新时间
+          example: "2025-12-01T10:00:00"
+
+    WebhookPayload:
+      type: object
+      description: Cal.com Webhook回调数据
+      required:
+        - triggerEvent
+        - payload
+      properties:
+        triggerEvent:
+          type: string
+          description: 事件类型
+          enum:
+            - BOOKING_CREATED
+            - BOOKING_CANCELLED
+            - MEETING_ENDED
+            - BOOKING_NO_SHOW
+          example: "BOOKING_CREATED"
+        createdAt:
+          type: string
+          format: date-time
+          description: 事件创建时间
+          example: "2025-12-01T10:00:00.000Z"
+        payload:
+          type: object
+          required:
+            - uid
+            - startTime
+            - endTime
+            - attendees
+            - organizer
+          properties:
+            uid:
+              type: string
+              description: Cal.com预约唯一ID
+              example: "cal_abc123xyz"
+            title:
+              type: string
+              description: 预约标题
+              example: "Career Coaching Session"
+            startTime:
+              type: string
+              format: date-time
+              description: 预约开始时间
+              example: "2025-12-05T14:00:00.000Z"
+            endTime:
+              type: string
+              format: date-time
+              description: 预约结束时间
+              example: "2025-12-05T15:00:00.000Z"
+            attendees:
+              type: array
+              description: 参与者列表(通常为用户)
+              items:
+                type: object
+                properties:
+                  name:
+                    type: string
+                    example: "张三"
+                  email:
+                    type: string
+                    format: email
+                    example: "zhangsan@example.com"
+                  timeZone:
+                    type: string
+                    example: "Asia/Shanghai"
+            organizer:
+              type: object
+              description: 组织者(导师)
+              properties:
+                name:
+                  type: string
+                  example: "李四"
+                email:
+                  type: string
+                  format: email
+                  example: "lisi@coach.com"
+                timeZone:
+                  type: string
+                  example: "Asia/Shanghai"
+            metadata:
+              type: object
+              description: 自定义元数据(从预约链接传递)
+              properties:
+                userId:
+                  type: string
+                  description: 用户ID
+                  example: "user_12345"
